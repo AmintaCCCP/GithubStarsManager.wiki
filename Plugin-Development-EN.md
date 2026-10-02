@@ -1,8 +1,8 @@
 # Plugin development
 
-For authors of local plugins. The current API is `apiVersion: "1"` (V1 / V1.1 / V1.2 / V1.3 share this major). User guide: [Plugin usage](Plugin-Usage-EN). 中文：[插件开发](Plugin-Development).
+For authors of local plugins. The current API is `apiVersion: "1"` (V1 / V1.1 / V1.2 / V1.3 / V1.4 share this major). User guide: [Plugin usage](Plugin-Usage-EN). 中文：[插件开发](Plugin-Development).
 
-Implementation references: [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357), [`docs/plugins/v1-development.md`](https://github.com/AmintaCCCP/GithubStarsManager/blob/main/docs/plugins/v1-development.md), [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins).
+Implementation references: [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357) (V1–V1.3), [PR #420](https://github.com/AmintaCCCP/GithubStarsManager/pull/420) (V1.4 modal actions), [`docs/plugins/v1-development.md`](https://github.com/AmintaCCCP/GithubStarsManager/blob/main/docs/plugins/v1-development.md), [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins).
 
 ## Principles
 
@@ -11,7 +11,7 @@ Implementation references: [PR #357](https://github.com/AmintaCCCP/GithubStarsMa
 - Plugins ask for Host-defined, Host-checked capabilities. They do not inherit Electron or Node privileges.
 - The Host **never** passes GitHub tokens, AI keys, Electron APIs, raw IPC, or the Zustand store to a plugin.
 - Worker code is **trusted local Node.js**. `worker_threads.Worker` isolates lifecycle, crashes, and timeouts — it is **not a security sandbox**. Plugin code can still touch local files, environment variables, and the network.
-- Page content is untrusted: sandboxed iframe, custom protocol, CSP, validated `postMessage`.
+- Page content is untrusted: sandboxed iframe, custom protocol, CSP, validated `postMessage`. The community registry is informational only — not a store: the client never downloads, installs, or disables anything automatically.
 - There is no plugin store, remote code, auto-update, or silent install.
 
 ## Minimal layout
@@ -94,7 +94,7 @@ Unknown top-level fields and unknown contribution fields are rejected. `manifest
 | `apiVersion` | yes | string `"1"` |
 | `description` | no | non-empty string |
 | `author` | no | non-empty string |
-| `main` | conditional | relative path to the Worker entry inside the plugin directory. Required when you declare `repositoryActions`, `repositoryProcessors`, `releaseProcessors`, or `exporters`. Page-only plugins may omit it |
+| `main` | conditional | relative path to the Worker entry inside the plugin directory. Required when you declare plain `repositoryActions` (without `opensPage`), `repositoryProcessors`, `releaseProcessors`, or `exporters`. Page-only plugins and plugins that only declare `opensPage` modal actions may omit it |
 | `permissions` | yes | array of unique strings |
 | `contributes` | yes | object. You must have either `main` or at least one `pages` entry |
 
@@ -102,7 +102,7 @@ Contribution `id`: `/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/`, unique within that array.
 
 | Contribution | Fields | Notes |
 |---|---|---|
-| `repositoryActions` | `id`, `title`, `placement`, optional `icon` | `placement` is `repository-card` or `bulk-toolbar` |
+| `repositoryActions` | `id`, `title`, `placement`, optional `icon`, `opensPage` | `placement` is `repository-card` or `bulk-toolbar`. `opensPage` names a page declared by this plugin; clicking opens that page in a modal instead of starting the Worker (see V1.4) |
 | `repositoryProcessors` | `id`, `title` | Host API exists; **no dedicated UI yet** |
 | `releaseProcessors` | `id`, `title` | Shown under “Plugin asset recommendations” |
 | `exporters` | `id`, `title`, `fileExtension`, `mimeType` | `fileExtension` like `.md` (1–10 alphanumeric); `mimeType` like `text/markdown` |
@@ -120,9 +120,9 @@ Reserved permissions may appear in the Manifest; they do not unlock a Host API. 
 | `privateRepositories:read` | Reserved as a separate filter. Today it covers the same private metadata as `repositories:read`, and also satisfies the repository-contribution permission check on its own |
 | `releases:read` | Read the Host’s loaded Release / asset snapshot (public fields omit download URLs) |
 | `storage` | Isolated JSON storage per plugin |
-| `clipboard:write` | Lets an action suggest copying text |
+| `clipboard:write` | Lets an action suggest copying text; also required by the page bridge's `clipboard.write` / `clipboard.writeImage` (V1.4) |
 | `external:open` | Lets an action open a credential-free HTTPS URL |
-| `downloads:create` | Shows **Host download** on a recommendation; the user still picks the save location. The plugin never sees the URL or local path |
+| `downloads:create` | Shows **Host download** on a recommendation; also required by the page bridge's `downloads.saveFile` (V1.4). The user always picks the save location in a native dialog; the plugin never sees the URL or local path |
 | `ai:invoke` | **Page bridge only**: after per-request confirmation, call the active AI provider. Not on Worker `context` |
 | `web:search` | **Page bridge only**: after per-request confirmation, query the user-configured SearXNG instance. Not on Worker `context` |
 | `repositories:write` | Reserved; V1 has no write API |
@@ -194,7 +194,7 @@ const release = await context.github.getRelease(releaseId);
 - `getRepository` / `getRelease`: `null` if missing
 - repository methods need `repositories:read` or `privateRepositories:read`; `getRelease` needs `releases:read`
 
-The Worker has **no** `ai.generate`, `web.search`, generic `fetch`, filesystem, or download API.
+The Worker has **no** `ai.generate`, `web.search`, `clipboard.*` / `downloads.*` output methods, generic `fetch`, filesystem, or download API.
 
 ## Input shapes
 
@@ -298,7 +298,7 @@ A page Manifest may omit `main`. After enable, open it from **Settings → Plugi
 
 The Host serves HTML / JS / CSS / images from the page directory over the `plugin-page:` protocol. Path traversal and symlinks that escape the page directory are rejected. `manifest.json` and the `main` entry cannot be read. 20 MiB per resource. Allowed extensions: `.html` `.js` `.mjs` `.css` `.json` `.svg` `.png` `.jpg` `.jpeg` `.webp` `.gif` `.ico` `.woff` `.woff2`.
 
-The iframe uses `sandbox="allow-scripts"` and `referrerPolicy="no-referrer"`. CSP denies network, nested frames, workers, forms, and inline scripts. Scripts and styles may load only from that plugin origin; images and fonts may also use `data:`.
+The iframe uses `sandbox="allow-scripts allow-same-origin"` and `referrerPolicy="no-referrer"`. `allow-same-origin` keeps the page at the precise `plugin-page://<plugin id>` origin, which lets the Host reject documents swapped in by navigation; the page and the Host are still cross-origin and the page cannot read Host data. CSP is `default-src 'none'`: scripts and styles load only from that plugin origin (no `unsafe-inline`, so dynamically inserted `<style>` elements are silently blocked — use an external stylesheet or a Constructable Stylesheet for runtime styles), images and fonts may also use `data:`; network (`connect-src 'none'`), nested frames, workers, and forms are all denied.
 
 Pre-build React / Vue / similar to static files with relative URLs. Do not load CDN runtimes.
 
@@ -307,7 +307,7 @@ Pre-build React / Vue / similar to static files with relative URLs. Do not load 
 On load the Host sends:
 
 ```js
-{ type: 'plugin-page:init', pluginId, pageId, token }
+{ type: 'plugin-page:init', pluginId, pageId, token, context? }  // context only for V1.4 modal actions, see below
 ```
 
 Page request:
@@ -319,6 +319,7 @@ window.parent.postMessage({
   pageId: 'dashboard',
   requestId: 'request_1',          // /^[a-zA-Z0-9_-]{1,64}$/
   token,
+  origin: 'plugin-page://com.example.repo-health-page',
   method: 'repositories.search',
   args: { query: 'react', limit: 20 },
 }, '*');
@@ -331,13 +332,13 @@ Response:
 { type: 'plugin-page:response', pluginId, pageId, requestId, token, success: false, error: { code, message } }
 ```
 
-The Host checks `event.source`, `origin === 'null'`, pluginId, pageId, the one-shot token, and a field allowlist. Closing the page, disabling, or uninstalling drops resources and capability calls immediately. Reloading the iframe issues a new token.
+The Host window's origin is not fixed (`localhost` in development, `file://` when packaged), so the page must post to `'*'` and include an `origin` field in the message. The Host checks `event.source`, `event.origin === 'plugin-page://<plugin id>'`, that the message's `origin` field matches, pluginId, pageId, the one-shot token, and a field allowlist; messages from the Host to the page use that precise origin. Closing the page, disabling, or uninstalling drops resources and capability calls immediately. Reloading the iframe issues a new token.
 
-Limits: 8 in-flight requests; 120 per minute; `args` JSON ≤ 1 MiB.
+Limits: 8 in-flight requests; 120 per minute; `args` JSON ≤ 1 MiB (V1.4's `clipboard.writeImage` / `downloads.saveFile` get 10 MiB).
 
 ### Page methods
 
-Every request is re-checked in the main process against plugin state, the page declaration, the argument schema, and Manifest permissions. Results are the sanitized in-memory snapshot, not live GitHub.
+Every request is re-checked in the main process against plugin state, the page declaration, the argument schema, and Manifest permissions. Results are the sanitized in-memory snapshot, not live GitHub. The last three rows are V1.4 system-output operations executed by the Host main process and available only on the page route (never on the Worker side).
 
 | method | Permission | args | Returns |
 |---|---|---|---|
@@ -347,6 +348,9 @@ Every request is re-checked in the main process against plugin state, the page d
 | `storage.get` / `set` / `delete` | `storage` | `{ key, value? }` | same as Worker storage |
 | `ai.generate` | `ai:invoke` | `{ system, user, maxTokens? }` | see next section |
 | `web.search` | `web:search` | `{ query, limit? }` | see next section |
+| `clipboard.write` | `clipboard:write` | `{ text }`, ≤ 200,000 characters | writes to the system clipboard |
+| `clipboard.writeImage` | `clipboard:write` | `{ dataBase64 }` (PNG) | decodes and writes a clipboard image |
+| `downloads.saveFile` | `downloads:create` | `{ fileName, dataBase64 }` | writes after the user confirms in a native dialog; see V1.4 |
 
 Full example: [`examples/plugins/repo-health-page`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-health-page).
 
@@ -360,13 +364,13 @@ Full example: [`examples/plugins/repo-health-page`](https://github.com/AmintaCCC
 method: 'ai.generate',
 args: {
   system: 'Summarize this repository',  // string, ≤ 2000
-  user: 'Public repository details',    // non-empty, ≤ 8000
+  user: 'Public repository details',    // non-empty, ≤ 160000
   maxTokens: 500                        // optional, 1–4000
 }
 // success: value is generated text, ≤ 65536 characters
 ```
 
-The Host checks permission, then shows the full system / user text, current provider name, model, and destination origin, noting that a configured backend proxy may relay the call. Declining sends nothing. With no provider configured the call fails; it does not fall back. Closing the page aborts in-flight requests.
+The 160,000-character budget (about 480 KB of UTF-8) exists so pages can put a full repository README into the prompt verbatim — see `examples/plugins/repo-info-card`. The Host checks permission, then shows the full system / user text, current provider name, model, and destination origin, noting that a configured backend proxy may relay the call. Declining sends nothing. With no provider configured the call fails; it does not fall back. Closing the page aborts in-flight requests.
 
 ### `web.search`
 
@@ -377,6 +381,61 @@ args: { query: 'open source alternatives', limit: 5 }  // query ≤ 200; limit 1
 ```
 
 The user must configure a SearXNG HTTPS instance in Settings. Each search confirms the full query and instance URL. The Host rejects non-HTTPS, credentials, localhost / private networks / IPs; does not follow redirects; times out at 8 seconds; caps the response at 256 KiB. Only credential-free HTTPS result URLs are returned.
+
+## Modal actions and page output (V1.4)
+
+`repositoryActions` gains `opensPage`: the action names a page declared by this plugin. When the user clicks it under the repository card's `… → Plugin actions` menu, the Host does not start the Worker; it opens the page inside a modal (sandboxed iframe, capability bridge identical to V1.2 / V1.3).
+
+```json
+{
+  "contributes": {
+    "repositoryActions": [
+      {
+        "id": "generate-info-card",
+        "title": "Generate repository info card",
+        "placement": "repository-card",
+        "opensPage": "info-card"
+      }
+    ],
+    "pages": [
+      { "id": "info-card", "title": "Repository Info Card", "entry": "ui/index.html" }
+    ]
+  }
+}
+```
+
+Constraints:
+
+- `opensPage` requires `placement: "repository-card"` and must name a page id declared in this plugin's `contributes.pages`; referencing an unknown page rejects the install
+- A plugin whose actions are all `opensPage` needs no `main` and never starts a Node Worker; mixing with plain actions still requires `main`
+- The repository-contribution permission rule is unchanged: `repositories:read` or `privateRepositories:read` is still required
+
+### Modal repository context
+
+When the Host opens the modal it attaches a one-shot `context` to `plugin-page:init`:
+
+```js
+{
+  type: 'plugin-page:init', pluginId, pageId, token,
+  context: { repository: { /* see below */ }, readme: '…or null', language: 'zh' }
+}
+```
+
+`repository` is a Host-side allowlist projection: `id`, `name`, `full_name`, `description`, `html_url`, `stargazers_count`, `forks_count`, `language`, `created_at`, `updated_at`, `pushed_at`, `owner.login`, `topics`, `license`, `archived`, `disabled`, `fork`, `is_template`, `open_issues_count`, `default_branch`, plus `custom_description` and `ai_summary` for card generation; Host-internal fields such as analysis errors, index timestamps, and avatar URLs are not included.
+
+The `context` is delivered by the Host directly — it does not go through the capability bridge and is not subject to per-request confirmation; pages still reach Host capabilities only through the permission-checked bridge methods. The README is fetched asynchronously while the modal opens and is `null` on failure, so pages must work from metadata alone; once the README arrives the Host re-sends init with the same token, and the page should update its data without clobbering status notices the user has already seen.
+
+### Page output methods
+
+`clipboard.write`, `clipboard.writeImage`, and `downloads.saveFile` are executed by the Host through injected `hostOperations` and exist only on the page route; the Worker-side capability router does not get them, so Workers cannot call the clipboard or save files.
+
+- `clipboard.write`: up to 200,000 characters of text
+- `clipboard.writeImage`: base64 PNG, decoded and written to the system clipboard
+- `downloads.saveFile`: the suggested file name is sanitized (path separators and control characters stripped, `.png` appended when the extension is missing), then written after the user confirms the location in a native save dialog (overwrite confirmation enabled); the Host returns the final file name to the page, does not touch the clipboard, and the plugin never learns the save path
+
+The two binary methods get an `args` budget of **10 MiB** (about 7.5 MiB of raw bytes), consistent between the renderer and the main process, so @2x screenshots are not rejected by the 1 MiB generic limit before reaching IPC; every other method stays at 1 MiB. `fileName` must not contain path separators or leading dots.
+
+A full installable example: [`examples/plugins/repo-info-card`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-info-card) — pick a style, aspect ratio, and language in the modal, call the user-configured AI (per-request confirmation) to generate the info-card HTML from a built-in layout skeleton, sanitize it and render into a shadow DOM, then copy the single-file HTML, copy a screenshot, or save a PNG; opened from Settings it falls back to `repositories.search` for picking a repository.
 
 ## Limits
 
@@ -395,8 +454,10 @@ The user must configure a SearXNG HTTPS instance in Settings. Each search confir
 | Snapshot repos / releases | 10000 / 20000, 64 MiB total |
 | Page concurrency / rate | 8 in flight / 120 per minute |
 | Page resource | 20 MiB, allowlisted MIME |
+| Page request payload | 1 MiB (`clipboard.writeImage` / `downloads.saveFile`: 10 MiB) |
 | Host-download asset | 8 GiB |
-| AI system / user / output | 2000 / 8000 / 65536 characters |
+| Clipboard text | 200,000 characters |
+| AI system / user / output | 2000 / 160000 / 65536 characters |
 | Search query / count | 200 characters / 1–10 |
 
 ## Official examples
@@ -406,6 +467,7 @@ The user must configure a SearXNG HTTPS instance in Settings. Each search confir
 | [`markdown-exporter`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/markdown-exporter) | Actions (card + bulk), processor, exporter, storage, clipboard |
 | [`smart-release-recommender`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/smart-release-recommender) | Release processor, `hostEnvironment`, `downloads:create` |
 | [`repo-health-page`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-health-page) | Page-only, `repositories.search` bridge |
+| [`repo-info-card`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-info-card) | V1.4 modal action `opensPage`, init repository context and README, long-form `ai.generate`, `clipboard.writeImage` / `downloads.saveFile` |
 
 ## Explicitly not provided
 

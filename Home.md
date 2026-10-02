@@ -6,24 +6,24 @@ Local plugin docs for the Electron desktop app. Plugins are installed from a dir
 
 ## English
 
-- [Plugin usage](Plugin-Usage-EN) — install, enable, permissions, where plugin actions appear
-- [Plugin development](Plugin-Development-EN) — Manifest, Worker API, page bridge, limits, examples
+- [Plugin usage](Plugin-Usage-EN) — install, enable, permissions, where plugin actions appear, community registry readout
+- [Plugin development](Plugin-Development-EN) — Manifest, Worker API, page bridge, modal actions, limits, examples
 
-Shipped with [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357). Official examples live in [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins).
+Shipped with [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357) (V1–V1.3) and [PR #420](https://github.com/AmintaCCCP/GithubStarsManager/pull/420) (V1.4: modal actions `opensPage` with repository context, page clipboard/download output). The [community plugin registry](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/registry) ([#389](https://github.com/AmintaCCCP/GithubStarsManager/pull/389) / [#394](https://github.com/AmintaCCCP/GithubStarsManager/pull/394)) is informational only — Settings compares installed plugins against it and flags updates, permission changes, and revoked or blocked versions; nothing is downloaded or disabled automatically. Official examples live in [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins).
 
 ## 中文
 
-- [插件使用](Plugin-Usage) — 安装、启用、权限、入口位置
-- [插件开发](Plugin-Development) — Manifest、Worker API、页面 Bridge、限额、示例
+- [插件使用](Plugin-Usage) — 安装、启用、权限、入口位置、社区注册表展示
+- [插件开发](Plugin-Development) — Manifest、Worker API、页面 Bridge、弹窗动作、限额、示例
 
-随 [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357) 合入。官方示例见 [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins)。
+随 [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357)（V1–V1.3）与 [PR #420](https://github.com/AmintaCCCP/GithubStarsManager/pull/420)（V1.4：弹窗动作 `opensPage` 与仓库上下文、页面剪贴板 / 下载输出）合入。[社区插件注册表](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/registry)（[#389](https://github.com/AmintaCCCP/GithubStarsManager/pull/389) / [#394](https://github.com/AmintaCCCP/GithubStarsManager/pull/394)）只是信息展示：设置页会把已安装插件与注册表比对，提示更新、权限变化和撤销 / 拉黑状态，不会自动下载或停用任何插件。官方示例见 [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins)。
 
 ## Trust model / 信任模型
 
 | Kind / 类型 | Runtime / 运行时 | Trust / 信任级别 |
 |---|---|---|
 | Worker plugin (`main`) | Isolated `worker_threads.Worker` | Trusted local Node.js. Lifecycle, crash, and timeout isolation only — **not a security sandbox**. |
-| Page plugin (`contributes.pages`) | Sandboxed iframe (`sandbox="allow-scripts"`) + `plugin-page:` protocol | Untrusted page content. No Node, no Electron, no tokens. Data goes through a validated Host bridge. |
+| Page plugin (`contributes.pages`) | Sandboxed iframe (`sandbox="allow-scripts allow-same-origin"`, origin `plugin-page://<id>`) + `plugin-page:` protocol | Untrusted page content. No Node, no Electron, no tokens. Data goes through a validated Host bridge. |
 
 A plugin may ship both. The page isolation does not reduce Worker privileges.
 

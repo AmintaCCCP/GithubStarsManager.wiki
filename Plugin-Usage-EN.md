@@ -60,11 +60,11 @@ Only contributions from plugins that are **enabled and Active** are shown.
 
 | Contribution | Where | What it does |
 |---|---|---|
-| `repository-card` actions | Stars view, repository card menu | Runs on the current repository, e.g. copy Markdown |
+| `repository-card` actions | Stars view, repository card menu | Runs on the current repository, e.g. copy Markdown. Actions with `opensPage` instead open the plugin page in a modal, handed the current repository's metadata and README (no Worker runs) |
 | `bulk-toolbar` actions | Plugin menu on the bulk toolbar after multi-select | Runs on the selected repositories |
 | `exporters` | The same bulk-toolbar plugin menu | Builds a text file and triggers a download |
 | Release processors | “Plugin asset recommendations” on a Release | **Analyze** recommends an asset; **Host download** appears only with `downloads:create` |
-| `pages` | **Open page: …** on the plugin card in **Settings → Plugins** | Opens inside a sandboxed iframe on the settings page |
+| `pages` | **Open page: …** on the plugin card in **Settings → Plugins** | Opens inside a sandboxed iframe on the settings page; modal actions open the same pages with a repository context on top |
 
 `repositoryProcessors` exist as a Host API, but there is **no dedicated UI button** for them.
 
@@ -99,6 +99,17 @@ Each plugin query shows a confirmation with the instance URL and the full search
 
 The URL must be a public HTTPS hostname: no credentials, no localhost / private networks / raw IPs. The Host requests `{endpoint}/search?q=…&format=json` and does not follow redirects.
 
+## Community plugin registry
+
+The bottom of **Settings → Plugins** has a “Community plugin registry” section that compares your installed plugins against the officially maintained static registry. It is **informational only**: nothing is downloaded, installed, updated, or disabled automatically.
+
+- Available updates list the newest version; if that version requires new permissions they are shown too, so you know re-confirmation will be needed
+- Up-to-date, not-listed, and version-uncomparable plugins are labelled as such
+- Revoked or blocked plugins show the reason and offer a **Disable now** button
+- **Refresh** re-fetches the registry; if one list fails to load, the valid part is still shown with an error notice
+
+Registry data comes from the [`registry/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/registry) directory of the main repo: `community-plugins.json` records each reviewed, pinned plugin version (SHA-256, permissions, network declarations), and `removed-plugins.json` records revocations and blocks. The registry starts empty in this first stage and only accepts page plugins (no native-code `manifest.main`); to get your plugin listed, follow the contribution process in that directory's README.
+
 ## Uninstall
 
 Click the delete icon on the plugin card, then choose:
@@ -119,6 +130,7 @@ From [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree
 | `markdown-exporter` | Copy / export stars as Markdown | Repository card menu and bulk toolbar |
 | `smart-release-recommender` | Recommend a Release asset for this OS/arch | “Plugin asset recommendations” on a Release |
 | `repo-health-page` | Search the local repository snapshot in an isolated page | **Open page: Repository Health** in Settings |
+| `repo-info-card` | Use your configured AI to turn repository metadata and the README into a shareable info card; copy or save a PNG | Repository card menu **Plugin actions → Generate repository info card** (modal); also openable from Settings |
 
 Read `worker.js` or `ui/` in that directory before enabling.
 
@@ -133,6 +145,7 @@ Read `worker.js` or `ui/` in that directory before enabling.
 | Page search returns nothing | Sync stars first. Pages search the in-memory sanitized snapshot, not live GitHub |
 | Web search fails | Check that SearXNG is HTTPS, JSON-enabled, and publicly resolvable |
 | AI call fails | Configure and activate an AI provider in Settings; every call requires confirmation |
+| Community registry fails to load | The registry lives on `raw.githubusercontent.com`; check your network. A partial failure keeps the valid list and reports the rejected count |
 | Unexpected local behaviour after enabling a Worker plugin | Disable and uninstall immediately. Workers are not a sandbox |
 
 **Refresh** rescan the `plugins/` directory.

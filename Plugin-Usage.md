@@ -60,11 +60,11 @@
 
 | 贡献 | 入口 | 说明 |
 |---|---|---|
-| `repository-card` 操作 | Stars 视图仓库卡片菜单 | 对当前仓库执行，例如复制 Markdown |
+| `repository-card` 操作 | Stars 视图仓库卡片菜单 | 对当前仓库执行，例如复制 Markdown。带 `opensPage` 的动作改为在弹窗中打开插件页面，并附带当前仓库的元数据与 README（不运行 Worker） |
 | `bulk-toolbar` 操作 | 多选仓库后的批量工具栏插件菜单 | 对选中的仓库执行 |
 | 导出器 `exporters` | 同一批量工具栏插件菜单 | 生成文本文件并触发浏览器下载 |
 | Release 处理器 | Releases 时间线或仓库 Release 面板中的「插件资产推荐」 | 点 **分析** 得到推荐资源；有 `downloads:create` 时才显示 **宿主下载** |
-| 页面 `pages` | **设置 → 插件** 卡片上的 **打开页面：…** | 在设置页内的隔离 iframe 中打开 |
+| 页面 `pages` | **设置 → 插件** 卡片上的 **打开页面：…** | 在设置页内的隔离 iframe 中打开；弹窗动作打开的也是这些页面，只是多了仓库上下文 |
 
 `repositoryProcessors`（仓库处理器）目前已有宿主 API，但 **没有独立按钮**。用户界面不会单独列出它。
 
@@ -99,6 +99,17 @@
 
 地址必须是公网 HTTPS 主机名：不能带账号密码、不能是 localhost / 内网 / IP。宿主会请求 `{endpoint}/search?q=…&format=json`，不跟随重定向。
 
+## 社区插件注册表
+
+**设置 → 插件** 底部有「社区插件注册表」区域，把已安装插件与官方维护的静态注册表比对。它只是**信息展示**：不会自动下载、安装、更新或停用任何插件。
+
+- 有更新时列出最新版本；若新版本要求了新的权限，会一并显示，提醒你更新后需要重新确认
+- 已是最新、注册表未收录、或版本号无法比较的插件也会标注
+- 被撤销（revoke）或拉黑（block）的插件会显示原因，并提供「立即停用」按钮
+- 点刷新重新拉取；某个列表加载失败时，有效的那部分仍然显示，并提示失败原因
+
+注册表数据来自主仓库的 [`registry/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/registry) 目录：`community-plugins.json` 逐条记录经过审核的固定插件版本（含 SHA-256、权限与网络声明），`removed-plugins.json` 记录撤销与拉黑。第一阶段注册表从空表开始，只接受页面型插件（不含 `manifest.main` 的本机代码插件）；想收录自己的插件，按该目录 README 的贡献流程提交 PR。
+
 ## 卸载
 
 点插件卡片上的删除按钮，然后选择：
@@ -119,6 +130,7 @@
 | `markdown-exporter` | 复制 / 导出星标为 Markdown | 仓库卡片菜单、批量工具栏 |
 | `smart-release-recommender` | 按当前系统架构推荐 Release 资源 | Release 详情的「插件资产推荐」 |
 | `repo-health-page` | 在隔离页面里搜索本地仓库快照 | 设置页 **打开页面：Repository Health** |
+| `repo-info-card` | 调用你配置的 AI，把仓库元数据与 README 生成可分享的信息卡，支持复制 / 保存 PNG | 仓库卡片菜单 **插件操作 → 生成仓库信息卡**（弹窗）；也可从设置页打开 |
 
 安装后请先读该目录的 `worker.js` 或 `ui/`，再启用。
 
@@ -133,6 +145,7 @@
 | 页面搜索无结果 | 先同步星标；页面只搜索宿主内存里的脱敏快照，不是实时 GitHub |
 | 网页搜索失败 | 检查 SearXNG 是否 HTTPS、是否开启 JSON、是否公网可解析 |
 | AI 调用失败 | 先在设置里配置并激活 AI Provider；每次调用都要确认 |
+| 社区注册表加载失败 | 注册表来自 `raw.githubusercontent.com`，检查网络；单边失败时会保留有效部分并提示失败条数 |
 | 启用 Worker 插件后本机异常 | 立刻停用并卸载。Worker 不是沙箱 |
 
 刷新按钮会重新扫描 `plugins/` 目录。
