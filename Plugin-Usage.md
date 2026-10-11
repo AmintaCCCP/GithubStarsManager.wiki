@@ -9,7 +9,7 @@
 - 带 `worker.js` / `main` 的本地插件拥有完整 Node.js 权限。Worker 只隔离崩溃和超时，**不能阻止恶意代码读写本机文件、环境变量或自行联网**。
 - 只安装并启用你审查过、信任的代码。
 - 页面型插件在受限 iframe 中运行，不能读取宿主页面、Token 或 Electron API。
-- 启用时会列出 Manifest 中的全部权限。`repositories:read` / `privateRepositories:read` 会单独提示：读取范围包含你已收藏的**私有仓库元数据**。
+- 启用时会列出 Manifest 中的全部权限。`repositories:read` / `privateRepositories:read` 会单独提示：读取范围包含你已收藏的**私有仓库元数据**。声明 `network:` 网络权限时会单独说明：插件页面将经宿主代理、使用你的 GitHub Token 访问白名单站点（目前仅 `api.github.com` 的只读端点）。
 - 宿主不会把 GitHub Token、AI Key、WebDAV 密码交给插件。
 
 ## 打开插件设置
@@ -99,6 +99,16 @@
 
 地址必须是公网 HTTPS 主机名：不能带账号密码、不能是 localhost / 内网 / IP。宿主会请求 `{endpoint}/search?q=…&format=json`，不跟随重定向。
 
+## 插件页面网络访问（`network:` 权限）
+
+页面插件可以声明 `network:api.github.com`，经宿主代理对 GitHub 发起**只读 GET**。当前仅支持 `api.github.com`，且端点受白名单限制：仓库详情、提交 / 参与度 / 代码频率统计、贡献者、语言、Releases、Pull Requests、Tags、Stargazers、社区健康档案、安全公告与用户资料等公开指标端点。
+
+- 请求使用你自己的 GitHub Token 认证；未配置 Token 时以匿名身份请求（受 GitHub 每小时 60 次限额约束）。
+- 该能力在启用确认时一次性授权，不逐次弹窗；确认框会单独说明。
+- Token 本身不会交给插件页面，页面只拿到请求结果和一个匿名化的账号标签。
+- 宿主拒绝任何重定向；响应超时 15 秒、正文上限 4 MiB。
+- 统计类端点首次访问时 GitHub 会返回 202（统计生成中），插件会提示稍后重试。
+
 ## 社区插件注册表
 
 **设置 → 插件** 底部有「社区插件注册表」区域，把已安装插件与官方维护的静态注册表比对。它只是**信息展示**：不会自动下载、安装、更新或停用任何插件。
@@ -129,8 +139,8 @@
 |---|---|---|
 | `markdown-exporter` | 复制 / 导出星标为 Markdown | 仓库卡片菜单、批量工具栏 |
 | `smart-release-recommender` | 按当前系统架构推荐 Release 资源 | Release 详情的「插件资产推荐」 |
-| `repo-health-page` | 在隔离页面里搜索本地仓库快照 | 设置页 **打开页面：Repository Health** |
 | `repo-info-card` | 调用你配置的 AI，把仓库元数据与 README 生成可分享的信息卡，支持复制 / 保存 PNG | 仓库卡片菜单 **插件操作 → 生成仓库信息卡**（弹窗）；也可从设置页打开 |
+| `repo-insights` | 经宿主只读代理实时拉取 GitHub 指标，生成健康度评分、提交活动、代码变更、语言分布、贡献者、发布节奏、社区健康、安全公告与星标趋势看板，可选 AI 近期动态分析 | 仓库卡片菜单 **插件操作 → 仓库洞察**（弹窗）；也可从设置页打开 |
 
 安装后请先读该目录的 `worker.js` 或 `ui/`，再启用。
 
@@ -142,9 +152,10 @@
 | 安装失败 | 确认目录含合法 `manifest.json`，没有符号链接，体积未超限，插件 ID 未安装过 |
 | 列表底部「无法加载的插件」 | Manifest 或入口校验失败，错误码和原因会显示在条目上 |
 | 状态为 **错误** | 卡片会显示 `lastError`。常见原因：Worker 启动失败、调用超时（默认 5 秒）、权限相对上次授权已变更 |
-| 页面搜索无结果 | 先同步星标；页面只搜索宿主内存里的脱敏快照，不是实时 GitHub |
+| 页面搜索无结果 | 先同步星标；`repositories.search` 只搜索宿主内存里的脱敏快照，不是实时 GitHub（带 `network:` 权限的页面插件可经宿主代理实时访问 GitHub 只读端点） |
 | 网页搜索失败 | 检查 SearXNG 是否 HTTPS、是否开启 JSON、是否公网可解析 |
 | AI 调用失败 | 先在设置里配置并激活 AI Provider；每次调用都要确认 |
+| 插件页面网络请求失败 | 未配置 GitHub Token 时匿名请求每小时仅 60 次，请到设置里配置 Token；GitHub 统计端点首次访问返回 202（统计生成中），稍后重试；重定向与超限响应会被宿主拒绝 |
 | 社区注册表加载失败 | 注册表来自 `raw.githubusercontent.com`，检查网络；单边失败时会保留有效部分并提示失败条数 |
 | 启用 Worker 插件后本机异常 | 立刻停用并卸载。Worker 不是沙箱 |
 

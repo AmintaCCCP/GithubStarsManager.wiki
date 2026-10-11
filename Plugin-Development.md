@@ -1,8 +1,8 @@
 # 插件开发
 
-面向本地插件作者。当前 API 为 `apiVersion: "1"`（V1 / V1.1 / V1.2 / V1.3 / V1.4 同属这一 major）。用户指南见 [插件使用](Plugin-Usage)。English: [Plugin development](Plugin-Development-EN)。
+面向本地插件作者。当前 API 为 `apiVersion: "1"`（V1 / V1.1 / V1.2 / V1.3 / V1.4 / V1.5 同属这一 major）。用户指南见 [插件使用](Plugin-Usage)。English: [Plugin development](Plugin-Development-EN)。
 
-对照实现：[PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357)（V1–V1.3）、[PR #420](https://github.com/AmintaCCCP/GithubStarsManager/pull/420)（V1.4 弹窗动作）、[`docs/plugins/v1-development.md`](https://github.com/AmintaCCCP/GithubStarsManager/blob/main/docs/plugins/v1-development.md)、[`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins)。
+对照实现：[PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357)（V1–V1.3）、[PR #420](https://github.com/AmintaCCCP/GithubStarsManager/pull/420)（V1.4 弹窗动作）、[PR #433](https://github.com/AmintaCCCP/GithubStarsManager/pull/433)（V1.5 页面网络能力与仓库洞察插件）、[`docs/plugins/v1-development.md`](https://github.com/AmintaCCCP/GithubStarsManager/blob/main/docs/plugins/v1-development.md)、[`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins)。
 
 ## 原则
 
@@ -127,7 +127,7 @@ my-plugin/
 | `web:search` | **仅页面 Bridge**：逐次确认后查询用户配置的 SearXNG。Worker `context` 没有该方法 |
 | `repositories:write` | 预留，V1 不提供写入仓库的 Host API |
 | `gists:read` | 预留，V1 不提供 Gist 查询 |
-| `network:<domain>` | 预留，V1 不提供通用网络请求。域名须为公网主机名，不能是 `localhost` |
+| `network:<domain>` | **仅页面 Bridge**（V1.5）：按主机授权的只读 GET 代理，宿主用用户的 GitHub Token 发起请求；当前仅支持 `api.github.com`，端点受白名单限制（见「页面网络能力（V1.5）」）。域名须为公网主机名，不能是 `localhost`。Worker `context` 没有该方法 |
 
 ## Worker API
 
@@ -315,11 +315,11 @@ React / Vue 等应预构建成静态文件，使用相对路径，不要引入 C
 ```js
 window.parent.postMessage({
   type: 'plugin-page:request',
-  pluginId: 'com.example.repo-health-page',
+  pluginId: 'com.example.repo-insights',
   pageId: 'dashboard',
   requestId: 'request_1',          // /^[a-zA-Z0-9_-]{1,64}$/
   token,
-  origin: 'plugin-page://com.example.repo-health-page',
+  origin: 'plugin-page://com.example.repo-insights',
   method: 'repositories.search',
   args: { query: 'react', limit: 20 },
 }, '*');
@@ -348,11 +348,12 @@ window.parent.postMessage({
 | `storage.get` / `set` / `delete` | `storage` | `{ key, value? }` | 与 Worker storage 相同 |
 | `ai.generate` | `ai:invoke` | `{ system, user, maxTokens? }` | 见下一节 |
 | `web.search` | `web:search` | `{ query, limit? }` | 见下一节 |
+| `network.request` | `network:<host>` | `{ host, path, query? }` | 见「页面网络能力（V1.5）」 |
 | `clipboard.write` | `clipboard:write` | `{ text }`，≤ 200,000 字符 | 写入系统剪贴板 |
 | `clipboard.writeImage` | `clipboard:write` | `{ dataBase64 }`（PNG） | 解码后写入剪贴板图像 |
 | `downloads.saveFile` | `downloads:create` | `{ fileName, dataBase64 }` | 原生保存对话框确认后写入，详见 V1.4 |
 
-完整示例：[`examples/plugins/repo-health-page`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-health-page)。
+完整示例：[`examples/plugins/repo-insights`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-insights)。
 
 ## 页面高级能力（V1.3）
 
@@ -417,13 +418,13 @@ args: { query: 'open source alternatives', limit: 5 }  // query ≤ 200；limit 
 ```js
 {
   type: 'plugin-page:init', pluginId, pageId, token,
-  context: { repository: { /* 见下 */ }, readme: '…或 null', language: 'zh' }
+  context: { repository: { /* 见下 */ }, readme: '…或 null', language: 'zh', theme: 'dark' }
 }
 ```
 
 `repository` 按宿主白名单投影：`id`、`name`、`full_name`、`description`、`html_url`、`stargazers_count`、`forks_count`、`language`、`created_at`、`updated_at`、`pushed_at`、`owner.login`、`topics`、`license`、`archived`、`disabled`、`fork`、`is_template`、`open_issues_count`、`default_branch`，另加卡片需要的 `custom_description` 与 `ai_summary`；不含分析错误、索引时间戳、头像地址等宿主内部字段。
 
-`context` 由宿主主动下发，不经过能力桥、不受逐次确认约束；页面访问宿主能力仍只能走受权限约束的桥方法。README 由宿主在打开弹窗时异步抓取，失败为 `null`，插件必须能只依赖元数据工作；README 到位后宿主用同一 token 补发一次 init，页面应只更新数据、不覆盖用户已看到的状态提示。
+`context` 由宿主主动下发，不经过能力桥、不受逐次确认约束；页面访问宿主能力仍只能走受权限约束的桥方法。README 由宿主在打开弹窗时异步抓取，失败为 `null`，插件必须能只依赖元数据工作；README 到位后宿主用同一 token 补发一次 init，页面应只更新数据、不覆盖用户已看到的状态提示。`language` 与 `theme` 跟随宿主界面（界面语言与深浅色主题），页面应据此本地化文案并切换深浅色；从设置页打开的入口没有上下文，页面需退回默认或系统偏好。`context` 还会带上 `accountTag`（当前 GitHub 身份标签，切换账号后宿主会补发 init），供页面在绘制任何本地缓存之前完成账号校验。
 
 ### 页面输出方法
 
@@ -436,6 +437,38 @@ args: { query: 'open source alternatives', limit: 5 }  // query ≤ 200；limit 
 这两个二进制方法的 `args` 载荷预算放宽到 **10 MiB**（约 7.5 MiB 原始字节），渲染端与主进程一致，避免 @2x 截图在进 IPC 前被 1 MiB 通用上限拒绝；其余方法仍为 1 MiB。`fileName` 不允许路径分隔符或前导点。
 
 完整可安装示例：[`examples/plugins/repo-info-card`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-info-card)——弹窗内选风格、画幅与语言，调用用户配置的 AI（逐次确认）按内置版式生成仓库信息卡 HTML，净化后渲染进 shadow DOM，支持复制单文件 HTML、复制截图、保存 PNG；从设置页打开时通过 `repositories.search` 兜底选择仓库。
+
+## 页面网络能力（V1.5）
+
+页面型插件可声明 `network:<domain>` 权限（如 `network:api.github.com`），通过页面 Bridge 的 `network.request` 让宿主代理只读 GET 请求。授权在启用确认时一次完成（确认框会附加说明：请求经宿主代理、使用用户的 GitHub Token，仅限白名单端点），不逐次弹窗。
+
+```js
+// 每次请求均按 V1.2 的消息格式发送，method / args 换为：
+method: 'network.request',
+args: {
+  host: 'api.github.com',
+  path: '/repos/facebook/react/stats/commit_activity',
+  query: { per_page: 12 }            // 可选；仅允许 per_page / page（1–100 整数）
+                                     // 与 pulls 的 state（open / closed / all）
+},
+// 成功：value: { status, body, acct }
+// 202 / 204 时 body 为 null；HTTP 非 2xx 归一为 success:false
+// （code: 'PLUGIN_NETWORK_HTTP_ERROR'）
+```
+
+约束与校验（主进程与渲染端双侧同闸门）：
+
+- `host` 当前仅接受 `api.github.com`；`path` 必须是纯路径（无查询串、片段、凭据、空白），且匹配只读指标端点白名单：`/repos/{owner}/{repo}`、`/stats/commit_activity`、`/stats/participation`、`/stats/code_frequency`、`/contributors`、`/languages`、`/releases`、`/pulls`、`/tags`、`/stargazers`、`/stargazers/history`、`/community/profile`、`/security-advisories` 与所有者资料 `/users/{login}`
+- 仅 GET；请求头由宿主固定（`Accept: application/vnd.github+json`、`X-GitHub-Api-Version`、有 Token 时附 `Authorization: Bearer`）；未配置 Token 时匿名请求（受 GitHub 60 次/小时限额约束）
+- 拒绝一切重定向（`redirect: 'error'`），防止跳转绕过路径白名单；`'.'` / `'..'` 路径段与空段直接拒绝
+- 响应超时 15 秒、正文上限 4 MiB；页面 Bridge 的并发与频率限制同样适用
+- Token 不进 IPC 参数与日志；返回的 `acct` 是当前 GitHub 身份的稳定标签（Token 的 SHA-256 前 16 位十六进制，匿名请求为 `anon`），页面可据此给本地缓存按账号命名空间，但拿不到 Token 本身
+- 回传前宿主会二次复核插件状态：插件在请求期间被停用 / 卸载时，结果不再交给页面
+- Worker 侧不提供该方法（`network` 能力在 Worker 路由中只做授权检查）
+
+`stats/*` 类端点在 GitHub 首次生成缓存时会返回 202（`body: null`），页面应按「统计生成中」处理并可稍后重试。
+
+完整可安装示例：[`examples/plugins/repo-insights`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-insights)——仓库洞察看板：健康度评分、提交活动、代码变更、贡献者、语言、发布节奏、社区健康、安全公告、星标趋势与 AI 近期动态；图表使用随插件打包的本地 Chart.js，数据集按 TTL 缓存于插件存储。
 
 ## 限额汇总
 
@@ -455,6 +488,7 @@ args: { query: 'open source alternatives', limit: 5 }  // query ≤ 200；limit 
 | 页面并发 / 速率 | 8 个进行中 / 120 次每分钟 |
 | 页面资源 | 20 MiB，白名单 MIME |
 | 页面请求载荷 | 1 MiB（`clipboard.writeImage` / `downloads.saveFile` 为 10 MiB） |
+| 页面网络响应 | 超时 15 秒 / 正文 4 MiB |
 | 宿主下载资源 | 8 GiB |
 | 剪贴板文本 | 200,000 字符 |
 | AI system / user / 输出 | 2000 / 160000 / 65536 字符 |
@@ -466,15 +500,15 @@ args: { query: 'open source alternatives', limit: 5 }  // query ≤ 200；limit 
 |---|---|
 | [`markdown-exporter`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/markdown-exporter) | Action（卡片 + 批量）、Processor、Exporter、storage、clipboard |
 | [`smart-release-recommender`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/smart-release-recommender) | Release processor、`hostEnvironment`、`downloads:create` |
-| [`repo-health-page`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-health-page) | 纯页面、`repositories.search` Bridge |
 | [`repo-info-card`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-info-card) | V1.4 弹窗动作 `opensPage`、init 仓库上下文与 README、`ai.generate` 长正文、`clipboard.writeImage` / `downloads.saveFile` |
+| [`repo-insights`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-insights) | V1.5 `network.request` 只读指标拉取、`ai:invoke` 动态分析、storage 数据集缓存、弹窗动作 `opensPage` |
 
 ## 明确不提供
 
 - 任意 Node / Electron / 原始 IPC
 - GitHub Token、AI Key、Cookie、认证 Header
 - 任意文件系统、进程、Shell
-- 任意网络或 `network:<domain>`（V1 未实现）
+- 任意网络；`network:<domain>` 仅限页面 Bridge 的白名单只读 GET（V1.5），Worker 无任何网络 API
 - 直接读写 Zustand Store
 - 把第三方 React 组件 import 进主 Renderer
 - 远程插件商店、自动更新、静默安装

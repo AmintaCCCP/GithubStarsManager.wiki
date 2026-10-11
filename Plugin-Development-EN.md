@@ -1,8 +1,8 @@
 # Plugin development
 
-For authors of local plugins. The current API is `apiVersion: "1"` (V1 / V1.1 / V1.2 / V1.3 / V1.4 share this major). User guide: [Plugin usage](Plugin-Usage-EN). 中文：[插件开发](Plugin-Development).
+For authors of local plugins. The current API is `apiVersion: "1"` (V1 / V1.1 / V1.2 / V1.3 / V1.4 / V1.5 share this major). User guide: [Plugin usage](Plugin-Usage-EN). 中文：[插件开发](Plugin-Development).
 
-Implementation references: [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357) (V1–V1.3), [PR #420](https://github.com/AmintaCCCP/GithubStarsManager/pull/420) (V1.4 modal actions), [`docs/plugins/v1-development.md`](https://github.com/AmintaCCCP/GithubStarsManager/blob/main/docs/plugins/v1-development.md), [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins).
+Implementation references: [PR #357](https://github.com/AmintaCCCP/GithubStarsManager/pull/357) (V1–V1.3), [PR #420](https://github.com/AmintaCCCP/GithubStarsManager/pull/420) (V1.4 modal actions), [PR #433](https://github.com/AmintaCCCP/GithubStarsManager/pull/433) (V1.5 page network capability and the Repo Insights plugin), [`docs/plugins/v1-development.md`](https://github.com/AmintaCCCP/GithubStarsManager/blob/main/docs/plugins/v1-development.md), [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins).
 
 ## Principles
 
@@ -127,7 +127,7 @@ Reserved permissions may appear in the Manifest; they do not unlock a Host API. 
 | `web:search` | **Page bridge only**: after per-request confirmation, query the user-configured SearXNG instance. Not on Worker `context` |
 | `repositories:write` | Reserved; V1 has no write API |
 | `gists:read` | Reserved; V1 has no Gist query |
-| `network:<domain>` | Reserved; V1 has no generic HTTP API. Domain must be a public hostname, not `localhost` |
+| `network:<domain>` | **Page bridge only** (V1.5): a per-host read-only GET proxy; the Host issues the request with the user's GitHub token. Currently `api.github.com` only, with an endpoint allowlist (see "Page network capability (V1.5)"). Domain must be a public hostname, not `localhost`. Not on Worker `context` |
 
 ## Worker API
 
@@ -315,11 +315,11 @@ Page request:
 ```js
 window.parent.postMessage({
   type: 'plugin-page:request',
-  pluginId: 'com.example.repo-health-page',
+  pluginId: 'com.example.repo-insights',
   pageId: 'dashboard',
   requestId: 'request_1',          // /^[a-zA-Z0-9_-]{1,64}$/
   token,
-  origin: 'plugin-page://com.example.repo-health-page',
+  origin: 'plugin-page://com.example.repo-insights',
   method: 'repositories.search',
   args: { query: 'react', limit: 20 },
 }, '*');
@@ -348,11 +348,12 @@ Every request is re-checked in the main process against plugin state, the page d
 | `storage.get` / `set` / `delete` | `storage` | `{ key, value? }` | same as Worker storage |
 | `ai.generate` | `ai:invoke` | `{ system, user, maxTokens? }` | see next section |
 | `web.search` | `web:search` | `{ query, limit? }` | see next section |
+| `network.request` | `network:<host>` | `{ host, path, query? }` | see "Page network capability (V1.5)" |
 | `clipboard.write` | `clipboard:write` | `{ text }`, ≤ 200,000 characters | writes to the system clipboard |
 | `clipboard.writeImage` | `clipboard:write` | `{ dataBase64 }` (PNG) | decodes and writes a clipboard image |
 | `downloads.saveFile` | `downloads:create` | `{ fileName, dataBase64 }` | writes after the user confirms in a native dialog; see V1.4 |
 
-Full example: [`examples/plugins/repo-health-page`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-health-page).
+Full example: [`examples/plugins/repo-insights`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-insights).
 
 ## Advanced page capabilities (V1.3)
 
@@ -417,13 +418,13 @@ When the Host opens the modal it attaches a one-shot `context` to `plugin-page:i
 ```js
 {
   type: 'plugin-page:init', pluginId, pageId, token,
-  context: { repository: { /* see below */ }, readme: '…or null', language: 'zh' }
+  context: { repository: { /* see below */ }, readme: '…or null', language: 'zh', theme: 'dark' }
 }
 ```
 
 `repository` is a Host-side allowlist projection: `id`, `name`, `full_name`, `description`, `html_url`, `stargazers_count`, `forks_count`, `language`, `created_at`, `updated_at`, `pushed_at`, `owner.login`, `topics`, `license`, `archived`, `disabled`, `fork`, `is_template`, `open_issues_count`, `default_branch`, plus `custom_description` and `ai_summary` for card generation; Host-internal fields such as analysis errors, index timestamps, and avatar URLs are not included.
 
-The `context` is delivered by the Host directly — it does not go through the capability bridge and is not subject to per-request confirmation; pages still reach Host capabilities only through the permission-checked bridge methods. The README is fetched asynchronously while the modal opens and is `null` on failure, so pages must work from metadata alone; once the README arrives the Host re-sends init with the same token, and the page should update its data without clobbering status notices the user has already seen.
+The `context` is delivered by the Host directly — it does not go through the capability bridge and is not subject to per-request confirmation; pages still reach Host capabilities only through the permission-checked bridge methods. The README is fetched asynchronously while the modal opens and is `null` on failure, so pages must work from metadata alone; once the README arrives the Host re-sends init with the same token, and the page should update its data without clobbering status notices the user has already seen. `language` and `theme` follow the Host UI (interface language and light/dark theme), so pages should localize their copy and switch themes accordingly; the Settings-page entry has no context and must fall back to defaults or the system preference. The `context` also carries `accountTag` (a tag for the current GitHub identity; the Host re-sends init after an account switch) so pages can verify the account before drawing anything from a local cache.
 
 ### Page output methods
 
@@ -436,6 +437,38 @@ The `context` is delivered by the Host directly — it does not go through the c
 The two binary methods get an `args` budget of **10 MiB** (about 7.5 MiB of raw bytes), consistent between the renderer and the main process, so @2x screenshots are not rejected by the 1 MiB generic limit before reaching IPC; every other method stays at 1 MiB. `fileName` must not contain path separators or leading dots.
 
 A full installable example: [`examples/plugins/repo-info-card`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-info-card) — pick a style, aspect ratio, and language in the modal, call the user-configured AI (per-request confirmation) to generate the info-card HTML from a built-in layout skeleton, sanitize it and render into a shadow DOM, then copy the single-file HTML, copy a screenshot, or save a PNG; opened from Settings it falls back to `repositories.search` for picking a repository.
+
+## Page network capability (V1.5)
+
+A page plugin may declare a `network:<domain>` permission (e.g. `network:api.github.com`) and have the Host proxy read-only GET requests through the page bridge's `network.request`. Authorization happens once at enable time (the confirmation adds a note: requests are relayed by the Host with the user's GitHub token, allowlisted endpoints only) — no per-request prompts.
+
+```js
+// Same message format as V1.2, with method / args replaced by:
+method: 'network.request',
+args: {
+  host: 'api.github.com',
+  path: '/repos/facebook/react/stats/commit_activity',
+  query: { per_page: 12 }            // optional; only per_page / page (integers 1–100)
+                                     // and the `state` of /pulls (open / closed / all)
+},
+// success: value: { status, body, acct }
+// 202 / 204 responses deliver body: null; non-2xx HTTP is normalized to success:false
+// (code: 'PLUGIN_NETWORK_HTTP_ERROR')
+```
+
+Constraints and validation (enforced on both sides, main process and renderer):
+
+- `host` currently only accepts `api.github.com`; `path` must be a bare path (no query string, fragment, credentials, or whitespace) matching the read-only metrics allowlist: `/repos/{owner}/{repo}`, `/stats/commit_activity`, `/stats/participation`, `/stats/code_frequency`, `/contributors`, `/languages`, `/releases`, `/pulls`, `/tags`, `/stargazers`, `/stargazers/history`, `/community/profile`, `/security-advisories`, plus the owner profile `/users/{login}`
+- GET only; the Host fixes the headers (`Accept: application/vnd.github+json`, `X-GitHub-Api-Version`, plus `Authorization: Bearer` when a Token is configured); without a Token the request is anonymous (GitHub caps anonymous calls at 60 per hour)
+- All redirects are rejected (`redirect: 'error'`) so a hop cannot bypass the path allowlist; `'.'` / `'..'` path segments and empty segments are rejected outright
+- Responses time out after 15 seconds and cap at 4 MiB; the page bridge's concurrency and rate limits still apply
+- The token never enters IPC arguments or logs; the returned `acct` is a stable tag for the current GitHub identity (first 16 hex characters of the token's SHA-256, `anon` for anonymous requests), letting pages namespace local caches per account — but the page never receives the token itself
+- Before results are handed back the Host re-checks plugin state: a plugin disabled or uninstalled mid-request no longer receives the result
+- The Worker side does not get this method (the `network` capability only performs a permission check on the Worker route)
+
+`stats/*` endpoints return 202 while GitHub generates their cache the first time (`body: null`); pages should treat that as "statistics generating" and retry later.
+
+A full installable example: [`examples/plugins/repo-insights`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-insights) — an insights dashboard with health score, commit activity, code churn, contributors, languages, release cadence, community health, security advisories, star trends, and AI recency analysis; charts use a locally bundled Chart.js, and datasets are cached in plugin storage with a TTL.
 
 ## Limits
 
@@ -455,6 +488,7 @@ A full installable example: [`examples/plugins/repo-info-card`](https://github.c
 | Page concurrency / rate | 8 in flight / 120 per minute |
 | Page resource | 20 MiB, allowlisted MIME |
 | Page request payload | 1 MiB (`clipboard.writeImage` / `downloads.saveFile`: 10 MiB) |
+| Page network response | 15-second timeout / 4 MiB body |
 | Host-download asset | 8 GiB |
 | Clipboard text | 200,000 characters |
 | AI system / user / output | 2000 / 160000 / 65536 characters |
@@ -466,15 +500,15 @@ A full installable example: [`examples/plugins/repo-info-card`](https://github.c
 |---|---|
 | [`markdown-exporter`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/markdown-exporter) | Actions (card + bulk), processor, exporter, storage, clipboard |
 | [`smart-release-recommender`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/smart-release-recommender) | Release processor, `hostEnvironment`, `downloads:create` |
-| [`repo-health-page`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-health-page) | Page-only, `repositories.search` bridge |
 | [`repo-info-card`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-info-card) | V1.4 modal action `opensPage`, init repository context and README, long-form `ai.generate`, `clipboard.writeImage` / `downloads.saveFile` |
+| [`repo-insights`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins/repo-insights) | V1.5 `network.request` read-only metrics, `ai:invoke` recency analysis, storage dataset caching, modal action `opensPage` |
 
 ## Explicitly not provided
 
 - Arbitrary Node / Electron / raw IPC
 - GitHub tokens, AI keys, cookies, auth headers
 - Arbitrary filesystem, processes, or shell
-- Arbitrary network or `network:<domain>` (unimplemented in V1)
+- Arbitrary network; `network:<domain>` is limited to the page bridge's allowlisted read-only GET (V1.5), and Workers have no network API at all
 - Direct Zustand store access
 - Importing third-party React components into the main renderer
 - A remote plugin store, auto-update, or silent install

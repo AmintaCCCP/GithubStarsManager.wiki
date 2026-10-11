@@ -9,7 +9,7 @@ The plugin system is available **only in the Electron desktop app**. The browser
 - Local plugins with `worker.js` / `main` have full Node.js access. The Worker isolates crashes and timeouts; it **does not stop malicious code from reading local files, environment variables, or opening its own network connections**.
 - Install and enable only code you have reviewed and trust.
 - Page plugins run in a restricted iframe. They cannot read the Host DOM, tokens, or Electron APIs.
-- Enabling lists every permission from the Manifest. `repositories:read` / `privateRepositories:read` also warn that access includes metadata of **private starred repositories**.
+- Enabling lists every permission from the Manifest. `repositories:read` / `privateRepositories:read` also warn that access includes metadata of **private starred repositories**. A `network:` permission gets its own notice: the plugin page will reach allowlisted hosts through the Host proxy using your GitHub Token (currently read-only endpoints of `api.github.com` only).
 - The Host never gives plugins your GitHub token, AI keys, or WebDAV passwords.
 
 ## Open plugin settings
@@ -99,6 +99,16 @@ Each plugin query shows a confirmation with the instance URL and the full search
 
 The URL must be a public HTTPS hostname: no credentials, no localhost / private networks / raw IPs. The Host requests `{endpoint}/search?q=…&format=json` and does not follow redirects.
 
+## Plugin page network access (`network:` permissions)
+
+Page plugins may declare `network:api.github.com` and issue **read-only GET** requests to GitHub through the Host proxy. Only `api.github.com` is supported today, and endpoints are allowlisted: repository details, commit / participation / code-frequency stats, contributors, languages, releases, pull requests, tags, stargazers, the community health profile, security advisories, and user profiles.
+
+- Requests authenticate with your own GitHub Token; without a configured Token the request is anonymous (GitHub caps anonymous calls at 60 per hour).
+- The capability is granted once during the enable confirmation — no per-request prompts; the confirmation shows a dedicated notice.
+- The Token itself never reaches the plugin page; the page only receives the response and an anonymized account tag.
+- The Host rejects all redirects; responses time out after 15 seconds and cap at 4 MiB.
+- GitHub returns 202 the first time a stats endpoint is requested (statistics are being generated); plugins should ask you to retry later.
+
 ## Community plugin registry
 
 The bottom of **Settings → Plugins** has a “Community plugin registry” section that compares your installed plugins against the officially maintained static registry. It is **informational only**: nothing is downloaded, installed, updated, or disabled automatically.
@@ -129,8 +139,8 @@ From [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree
 |---|---|---|
 | `markdown-exporter` | Copy / export stars as Markdown | Repository card menu and bulk toolbar |
 | `smart-release-recommender` | Recommend a Release asset for this OS/arch | “Plugin asset recommendations” on a Release |
-| `repo-health-page` | Search the local repository snapshot in an isolated page | **Open page: Repository Health** in Settings |
 | `repo-info-card` | Use your configured AI to turn repository metadata and the README into a shareable info card; copy or save a PNG | Repository card menu **Plugin actions → Generate repository info card** (modal); also openable from Settings |
+| `repo-insights` | Pulls GitHub metrics live through the Host's read-only proxy into a dashboard: health score, commit activity, code churn, languages, contributors, release cadence, community health, security advisories, and star trends, with optional AI recency analysis | Repository card menu **Plugin actions → Repo insights** (modal); also openable from Settings |
 
 Read `worker.js` or `ui/` in that directory before enabling.
 
@@ -142,9 +152,10 @@ Read `worker.js` or `ui/` in that directory before enabling.
 | Install fails | Confirm a valid `manifest.json`, no symlinks, size limits, and that the plugin ID is not already installed |
 | “Invalid plugins” at the bottom of the list | Manifest or entry validation failed; the row shows the code and reason |
 | Status **Error** | The card shows `lastError`. Common causes: Worker startup failure, call timeout (default 5s), permissions changed since last grant |
-| Page search returns nothing | Sync stars first. Pages search the in-memory sanitized snapshot, not live GitHub |
+| Page search returns nothing | Sync stars first. `repositories.search` looks at the in-memory sanitized snapshot, not live GitHub (page plugins with a `network:` permission can reach GitHub's read-only endpoints live through the Host proxy) |
 | Web search fails | Check that SearXNG is HTTPS, JSON-enabled, and publicly resolvable |
 | AI call fails | Configure and activate an AI provider in Settings; every call requires confirmation |
+| Plugin page network request fails | Without a configured GitHub Token the request is anonymous (60 calls per hour) — add your Token in Settings; GitHub returns 202 the first time a stats endpoint is hit (statistics generating), retry later; redirects and oversized responses are rejected by the Host |
 | Community registry fails to load | The registry lives on `raw.githubusercontent.com`; check your network. A partial failure keeps the valid list and reports the rejected count |
 | Unexpected local behaviour after enabling a Worker plugin | Disable and uninstall immediately. Workers are not a sandbox |
 
