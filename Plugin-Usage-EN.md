@@ -1,162 +1,174 @@
-# Plugin usage
+# Plugin Usage
 
-For desktop users. To build a plugin, see [Plugin development](Plugin-Development-EN). 中文：[插件使用](Plugin-Usage).
+[简体中文](Plugin-Usage) | **English** · [Wiki Home](Home) · [Plugin Development](Plugin-Development-EN)
 
-The plugin system is available **only in the Electron desktop app**. The browser UI and Docker frontend image have no install path.
+> [!NOTE]
+> The plugin system is available **only in the Electron desktop app**. Pure browser mode and the Docker frontend image do not include the plugin manager.
 
-## Safety
+## Safety First
 
-- Local plugins with `worker.js` / `main` have full Node.js access. The Worker isolates crashes and timeouts; it **does not stop malicious code from reading local files, environment variables, or opening its own network connections**.
-- Install and enable only code you have reviewed and trust.
-- Page plugins run in a restricted iframe. They cannot read the Host DOM, tokens, or Electron APIs.
-- Enabling lists every permission from the Manifest. `repositories:read` / `privateRepositories:read` also warn that access includes metadata of **private starred repositories**. A `network:` permission gets its own notice: the plugin page will reach allowlisted hosts through the Host proxy using your GitHub Token (currently read-only endpoints of `api.github.com` only).
-- The Host never gives plugins your GitHub token, AI keys, or WebDAV passwords.
+- **Worker plugins are not a sandbox**: Local plugins with `worker.js` / `main` run with full Node.js access. `worker_threads.Worker` isolates crashes and timeouts only — it **cannot prevent malicious code from reading local files, environment variables, or opening its own network connections**. Install and enable only code you have reviewed and trust.
+- **Page plugins run in a restricted iframe**: Page-only plugins (no `main`) cannot access the Host DOM, GitHub tokens, AI keys, or Electron APIs. Every Host interaction goes through a permission-checked capability bridge.
+- **Explicit permission review**: Enabling lists every permission declared in the Manifest. `repositories:read` / `privateRepositories:read` warn that access includes metadata of **private starred repositories**; `network:` permissions display a dedicated notice explaining that the page reaches allowlisted read-only endpoints through the Host proxy using your GitHub token.
+- **No credential leakage**: The Host never passes your GitHub token, AI keys, or WebDAV passwords to any plugin.
 
-## Open plugin settings
+## Open Plugin Management
 
-1. Open the desktop app.
-2. Go to **Settings → Plugins**.
-3. If you see “The plugin system is currently available only in the Electron desktop app”, you are not on the desktop client.
+1. Launch the Electron desktop app.
+2. Go to **Settings → Connection & diagnostics → Plugin Management**.
+3. If you see “The plugin system is currently available only in the Electron desktop app”, you are running in a web browser instead of the desktop client.
 
-Installed plugins live under the app user-data directory:
+Plugin files live under the app's user-data directory:
 
-| OS | Directory |
+| OS | Plugin Directory |
 |---|---|
 | macOS | `~/Library/Application Support/GitHub Stars Manager/plugins/` |
 | Windows | `%APPDATA%\GitHub Stars Manager\plugins\` |
 | Linux | `~/.config/GitHub Stars Manager/plugins/` |
 
-`plugin-data/` (isolated storage) and `plugin-logs/` (sanitized logs) sit next to that folder. Do not edit those files unless you are debugging.
+Sibling paths include `plugin-data/` (isolated plugin storage), `plugin-logs/` (sanitized logs — also viewable under **Settings → Connection & diagnostics → Diagnostic Logs** with the **Plugins** filter), `plugins-marketplace.json` (configured plugin sources), and `plugin-staging/` (temporary download staging). Avoid editing these files manually unless debugging.
 
-## Install
+## Install & Update via Plugin Marketplace (Recommended)
 
-1. In **Settings → Plugins**, click **Install local plugin**.
-2. Choose the plugin directory (it must contain `manifest.json`).
-3. After a successful install the plugin appears in the list, **Disabled**.
+In **Settings → Connection & diagnostics → Plugin Management**, the **Community plugin registry** card summarizes your configured sources, discovered plugins, and available updates. Click **Browse plugins** to open the fullscreen Plugin Marketplace dialog.
 
-The Host copies the directory and rejects:
+### Browse & Search
 
-- Symbolic links
-- More than 2000 files, or more than 50 MiB total
-- Invalid / oversized `manifest.json` (256 KiB max)
-- Entry files that resolve outside the plugin directory
-- A plugin ID that is already installed
+- **Default seed source**: On first run, the app pre-configures the official examples directory (`examples/plugins` in this repo) so you can browse and install all 5 official examples immediately. If you manually remove all sources, the default source is not re-added.
+- **Grouped by source & searchable**: Plugins are grouped per source (deduplicated across sources by plugin ID, keeping the first occurrence) and filterable by name, ID, or description. Each row shows the version, summary, and declared permission badges.
+- **On-demand refresh**: Pending sources are fetched on first open; cached sources display immediately to conserve GitHub's anonymous API quota. Use **Refresh** (globally or per source) to pull the latest directory listing.
 
-Official examples are in [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins). After cloning the repo, install by selecting that subdirectory.
+### One-Click Install, Update & Lifecycle Controls
 
-## Enable
+- **One-click Install**: Clicking **Install** resolves the source branch to an immutable 40-character commit SHA, verifies package identity and limits, and installs the plugin in **Disabled** state. Flip the switch and review permissions to enable it.
+- **One-click Update**: Installed plugins with a newer version display an **Update available** badge and an **Update** button. Updates perform an atomic directory swap (with automatic rollback on failure) while keeping plugin data:
+  - If the plugin was enabled and its **permissions did not change**, it stays enabled automatically;
+  - If **permissions changed**, it is disabled so you can review and re-confirm before enabling.
+- **Inline controls**: Toggle enable/disable or uninstall installed plugins directly from the Marketplace dialog.
 
-1. Flip the switch on the plugin card.
-2. Read the confirmation: Workers are not a sandbox, plus the requested permissions.
-3. Click **Confirm and enable**.
+### Manage Custom External GitHub Sources
 
-The status becomes **Active**. If Manifest permissions changed since the last grant, the next launch moves the plugin to **Error** and asks you to confirm again.
+Click **Manage sources** in the Marketplace header to add, edit, or remove custom GitHub sources (up to **50** sources):
 
-Disable stops the Worker and closes any open plugin page. Enabling again still requires every current Manifest permission.
+- Accepts public GitHub repository directory HTTPS URLs, e.g. `https://github.com/owner/repo/tree/main/plugins` (or a repository root / omitted ref for the default branch).
+- On save, the client scans subdirectories (up to 200 per source) and lists every subdirectory containing a valid `manifest.json`.
+- Removing a source does not affect plugins already installed locally.
 
-## Where plugins appear
+> [!WARNING]
+> **Trust notice**: Adding a third-party GitHub source does not imply an official security audit. Marketplace installs go through the exact same Manifest validation and explicit permission-confirmation flow as local directory installs.
 
-Only contributions from plugins that are **enabled and Active** are shown.
+### Official Revocation & Block Enforcement
 
-| Contribution | Where | What it does |
+Both the Marketplace UI and the main process check the official [`registry/removed-plugins.json`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/registry) feed:
+
+- **Install / update blocked**: Versions marked **Revoked** or **Blocked** cannot be installed or updated.
+- **Installed revocation alerts**: If an installed version is `revoke`d, it displays a red **Revoked** badge, the reason, and a **Disable now** button. Even if the plugin was removed from its source or the source was deleted, a dedicated **Revoked installed plugins** section at the bottom of the dialog still alerts you to disable it.
+
+## Install from a Local Directory
+
+Ideal for local development or offline plugin packages:
+
+1. In **Settings → Connection & diagnostics → Plugin Management**, click **Install local plugin** under **Local plugins**.
+2. Choose the directory containing `manifest.json`.
+3. The plugin appears in the list as **Disabled**.
+
+The Host copies the directory and rejects: symbolic links, more than 2,000 files or 50 MiB total, invalid or oversized `manifest.json` (> 256 KiB), entry paths escaping the plugin directory, or duplicate plugin IDs.
+
+## Enable & Confirm Permissions
+
+1. Toggle the switch on the plugin card.
+2. Review the safety notice and every requested permission (including private repository metadata and network proxy notices where applicable).
+3. Click **Confirm and enable**. Status changes to **Active**.
+
+If a plugin's Manifest permissions change relative to your last grant, it will not run until you confirm the updated set. Disabling stops the Worker and closes any open plugin page.
+
+## Custom Icons & Draggable Card Quick Actions
+
+### Customize Plugin Icons
+
+Click **Customize icon** on any installed plugin in **Plugin Management** to search and pick from **59 built-in icons** (localized across all 10 UI languages), or click **Restore default icon** to revert. Resolution precedence is: **User custom icon > Manifest `action.icon` > Default Plug icon**.
+
+### Pin & Reorder Plugin Actions on Repository Cards
+
+1. Go to **Settings → Application → Appearance → Repository card quick actions**.
+2. Enabled `repository-card` plugin actions appear alongside built-in card actions (Analyze, Ask, Subscribe, Edit, Releases, DeepWiki, GitHub).
+3. Toggle an action on to pin it directly onto every repository card (hidden actions remain available under the card's `…` More actions menu).
+4. Hold the **drag handle** to drag and reorder actions freely (or use the Up/Down buttons and Reset button). Custom slot positions for disabled plugins are preserved until re-enabled.
+
+## Where Plugins Appear
+
+Only contributions from plugins that are **enabled and Active** appear in the UI:
+
+| Contribution | Where it appears | Behavior |
 |---|---|---|
-| `repository-card` actions | Stars view, repository card menu | Runs on the current repository, e.g. copy Markdown. Actions with `opensPage` instead open the plugin page in a modal, handed the current repository's metadata and README (no Worker runs) |
-| `bulk-toolbar` actions | Plugin menu on the bulk toolbar after multi-select | Runs on the selected repositories |
-| `exporters` | The same bulk-toolbar plugin menu | Builds a text file and triggers a download |
-| Release processors | “Plugin asset recommendations” on a Release | **Analyze** recommends an asset; **Host download** appears only with `downloads:create` |
-| `pages` | **Open page: …** on the plugin card in **Settings → Plugins** | Opens inside a sandboxed iframe on the settings page; modal actions open the same pages with a repository context on top |
+| `repository-card` actions | Repository card quick action bar (when pinned) or the card's `…` → **Plugin actions** menu | Runs on the current repository. Actions with `opensPage` open a fullscreen or compact popup modal (V1.6 `display: "popup"`) with repository context and no Worker |
+| `bulk-toolbar` actions | Bulk toolbar plugin menu after multi-select | Runs on the selected repositories |
+| `exporters` | Bulk toolbar plugin menu | Generates a plain-text file and triggers a download |
+| Release processors | “Plugin asset recommendations” on a Release | Click **Analyze** for a recommendation; **Host download** appears when `downloads:create` is granted |
+| `pages` | **Open page: …** button on the plugin card in **Plugin Management** | Opens in a sandboxed iframe inside Settings; modal actions open the same pages with repository context |
 
-`repositoryProcessors` exist as a Host API, but there is **no dedicated UI button** for them.
+> `repositoryProcessors` are implemented in the Host API, with no dedicated UI trigger yet.
 
-### Repository action results
+### Action Results & Host Downloads
 
-Plugins cannot drive Host UI directly. They return an intent that the Host applies:
+- **Worker repository actions**: Plugins cannot mutate Host UI directly; they return an intent executed by the Host — copy to clipboard (`clipboard:write`), save as text file, open a credential-free HTTPS URL (`external:open`), or show a notice.
+- **Release recommendations & Host download**: Open a Release → click **Analyze** under “Plugin asset recommendations” → review file name, reason, and confidence → click **Host download** and confirm source, file name, and path in the native save dialog. The plugin never sees the download URL or local path and cannot auto-install files.
 
-- Copy to the clipboard (`clipboard:write` required)
-- Save as a text file
-- Open an HTTPS URL in the system browser (`external:open` required; credentials are rejected)
-- Show a notice
+## Plugin Web Search (SearXNG)
 
-### Release recommendations and downloads
+Page plugins declaring `web:search` can request web searches. This feature is **off by default** with no bundled public instance:
 
-1. Open a Release.
-2. Click **Analyze** under “Plugin asset recommendations”.
-3. Review the file name, reason, and confidence.
-4. If the plugin has `downloads:create`, click **Host download**.
-5. Confirm the source, file name, and save location in the native dialog.
+1. At the top of **Settings → Connection & diagnostics → Plugin Management**, enter a trusted public **HTTPS** SearXNG instance URL with JSON output enabled (e.g. `https://search.example.com`).
+2. Click **Save search service** (save an empty value to disable).
+3. Every query displays a confirmation dialog showing the instance URL and full query string. Declining sends nothing. Never include private repo details, notes, or secrets in queries.
 
-The plugin never receives the download URL or local path, and it cannot install the file. Cancelling the save dialog is not an error.
+## Plugin Page Network Access (`network:` Permissions)
 
-## Plugin web search (SearXNG)
+Page plugins declaring `network:api.github.com` can issue **read-only GET** requests through the Host proxy to allowlisted GitHub endpoints (repository metadata, commit/participation/code-frequency stats, contributors, languages, releases, PRs, tags, stargazers, community profile, security advisories, and user profiles):
 
-Page plugins may request `web:search`. It is off by default; there is no bundled public instance.
+- Authenticated using your GitHub Token (anonymous fallback is capped by GitHub at 60 calls/hour). The Token never reaches the plugin page — only the response and an anonymized account tag do.
+- Granted once at enable time (with a dedicated confirmation notice) rather than per request.
+- Redirects are rejected; responses time out at 15 seconds and cap at 4 MiB. First-time `stats/*` calls may return `202` while GitHub computes statistics — retry shortly.
 
-1. At the top of **Settings → Plugins**, enter a SearXNG **HTTPS** URL you trust, such as `https://search.example.com`.
-2. The instance must enable JSON output.
-3. Click **Save search service**. Saving an empty value disables search.
+## Multi-Account Notes
 
-Each plugin query shows a confirmation with the instance URL and the full search string. Declining sends nothing. Do not put private repositories, personal notes, or secrets in the query.
+When using multi-account switching on desktop:
 
-The URL must be a public HTTPS hostname: no credentials, no localhost / private networks / raw IPs. The Host requests `{endpoint}/search?q=…&format=json` and does not follow redirects.
-
-## Plugin page network access (`network:` permissions)
-
-Page plugins may declare `network:api.github.com` and issue **read-only GET** requests to GitHub through the Host proxy. Only `api.github.com` is supported today, and endpoints are allowlisted: repository details, commit / participation / code-frequency stats, contributors, languages, releases, pull requests, tags, stargazers, the community health profile, security advisories, and user profiles.
-
-- Requests authenticate with your own GitHub Token; without a configured Token the request is anonymous (GitHub caps anonymous calls at 60 per hour).
-- The capability is granted once during the enable confirmation — no per-request prompts; the confirmation shows a dedicated notice.
-- The Token itself never reaches the plugin page; the page only receives the response and an anonymized account tag.
-- The Host rejects all redirects; responses time out after 15 seconds and cap at 4 MiB.
-- GitHub returns 202 the first time a stats endpoint is requested (statistics are being generated); plugins should ask you to retry later.
-
-## Community plugin registry
-
-The bottom of **Settings → Plugins** has a “Community plugin registry” section that compares your installed plugins against the officially maintained static registry. It is **informational only**: nothing is downloaded, installed, updated, or disabled automatically.
-
-- Available updates list the newest version; if that version requires new permissions they are shown too, so you know re-confirmation will be needed
-- Up-to-date, not-listed, and version-uncomparable plugins are labelled as such
-- Revoked or blocked plugins show the reason and offer a **Disable now** button
-- **Refresh** re-fetches the registry; if one list fails to load, the valid part is still shown with an error notice
-
-Registry data comes from the [`registry/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/registry) directory of the main repo: `community-plugins.json` records each reviewed, pinned plugin version (SHA-256, permissions, network declarations), and `removed-plugins.json` records revocations and blocks. The registry starts empty in this first stage and only accepts page plugins (no native-code `manifest.main`); to get your plugin listed, follow the contribution process in that directory's README.
+- **Isolated per account profile**: Starred repositories, AI configs, and frontend preferences — including **custom plugin icons** and **repository card quick action order** — are isolated per profile. Account-aware page plugins (such as `repo-insights`) also namespace local caches by the Host-provided account tag and refresh on account switch.
+- **Shared at the app level**: Installed plugin code (`plugins/`), Marketplace source lists (`plugins-marketplace.json`), and underlying `plugin-data/` directories live under app `userData`, so you do not need to reinstall plugins per account.
 
 ## Uninstall
 
-Click the delete icon on the plugin card, then choose:
+Click the delete icon on the plugin card (or in the Marketplace) and choose:
 
 | Option | Effect |
 |---|---|
-| **Uninstall, keep data** | Deletes the install directory; keeps `plugin-data` and logs |
-| **Uninstall and delete data** | Also deletes that plugin’s isolated storage and logs |
+| **Uninstall, keep data** | Deletes the plugin install directory; keeps `plugin-data/` storage and logs |
+| **Uninstall and delete data** | Deletes the install directory along with that plugin's isolated storage and logs |
 
-The install directory is always removed. If you kept data, a later install of the same ID may still see the old storage file.
+## Official Examples
 
-## Official examples
+All 5 official examples live in [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins) and are pre-loaded in the default Plugin Marketplace source:
 
-From [`examples/plugins/`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/examples/plugins) in the source repo:
-
-| Directory | Purpose | After enable, appears in |
-|---|---|---|
-| `markdown-exporter` | Copy / export stars as Markdown | Repository card menu and bulk toolbar |
-| `smart-release-recommender` | Recommend a Release asset for this OS/arch | “Plugin asset recommendations” on a Release |
-| `repo-info-card` | Use your configured AI to turn repository metadata and the README into a shareable info card; copy or save a PNG | Repository card menu **Plugin actions → Generate repository info card** (modal); also openable from Settings |
-| `repo-insights` | Pulls GitHub metrics live through the Host's read-only proxy into a dashboard: health score, commit activity, code churn, languages, contributors, release cadence, community health, security advisories, and star trends, with optional AI recency analysis | Repository card menu **Plugin actions → Repo insights** (modal); also openable from Settings |
-
-Read `worker.js` or `ui/` in that directory before enabling.
+| Plugin | Kind | Purpose | Where it appears |
+|---|---|---|---|
+| `markdown-exporter` | Worker | Copy / batch export stars as Markdown | Repository card actions & bulk toolbar |
+| `smart-release-recommender` | Worker | Recommend a Release asset for your OS/CPU architecture with Host download | “Plugin asset recommendations” on a Release |
+| `repo-info-card` | Page (V1.4 fullscreen modal) | Use your configured AI to generate a shareable HTML/PNG info card from metadata & README | Repository card “Generate repository info card” / Plugin Management |
+| `repo-insights` | Page (V1.5 fullscreen modal) | Live GitHub metrics dashboard: health score, commit activity, code churn, contributors, languages, release cadence, community health, security advisories, star trends & optional AI recency analysis | Repository card “Repo insights” / Plugin Management |
+| `repo-custom-fields` | Page (V1.6 compact popup) | Attach per-repo single-line text, Markdown/code notes & clickable links with preview ⇄ edit views and drag reordering | Repository card “Repository custom fields” (popup) / Plugin Management |
 
 ## Troubleshooting
 
 | Symptom | What to do |
 |---|---|
-| Settings says desktop-only | Use the [desktop client](https://github.com/AmintaCCCP/GithubStarsManager/releases) |
-| Install fails | Confirm a valid `manifest.json`, no symlinks, size limits, and that the plugin ID is not already installed |
-| “Invalid plugins” at the bottom of the list | Manifest or entry validation failed; the row shows the code and reason |
-| Status **Error** | The card shows `lastError`. Common causes: Worker startup failure, call timeout (default 5s), permissions changed since last grant |
-| Page search returns nothing | Sync stars first. `repositories.search` looks at the in-memory sanitized snapshot, not live GitHub (page plugins with a `network:` permission can reach GitHub's read-only endpoints live through the Host proxy) |
-| Web search fails | Check that SearXNG is HTTPS, JSON-enabled, and publicly resolvable |
-| AI call fails | Configure and activate an AI provider in Settings; every call requires confirmation |
-| Plugin page network request fails | Without a configured GitHub Token the request is anonymous (60 calls per hour) — add your Token in Settings; GitHub returns 202 the first time a stats endpoint is hit (statistics generating), retry later; redirects and oversized responses are rejected by the Host |
-| Community registry fails to load | The registry lives on `raw.githubusercontent.com`; check your network. A partial failure keeps the valid list and reports the rejected count |
-| Unexpected local behaviour after enabling a Worker plugin | Disable and uninstall immediately. Workers are not a sandbox |
-
-**Refresh** rescan the `plugins/` directory.
+| Settings says desktop-only | Use the Electron desktop client from [Releases](https://github.com/AmintaCCCP/GithubStarsManager/releases) |
+| Marketplace refresh fails (rate limit / timeout) | Anonymous GitHub API requests are rate-limited; retry later or check network/proxy settings |
+| Marketplace blocks install / update as Revoked or Blocked | That version is listed in official [`removed-plugins.json`](https://github.com/AmintaCCCP/GithubStarsManager/tree/main/registry); click **Disable now** if an installed version is revoked |
+| Local install fails | Verify valid `manifest.json`, no symlinks, package ≤ 2,000 files / 50 MiB, and plugin ID not already installed |
+| “Invalid plugins” section at the bottom | Manifest or entry validation failed; the row shows the error code and reason |
+| Status shows **Error** | Check `lastError` on the card (or **Diagnostic Logs → Plugins**). Common causes: Worker crash, 5s call timeout, or changed permissions |
+| Page search returns nothing | Sync stars first; `repositories.search` queries the in-memory sanitized snapshot, not live GitHub |
+| AI or web search fails | Configure and activate an AI provider in Settings (every call requires confirmation); for SearXNG, verify public HTTPS + JSON output |
+| Plugin network request fails | Configure a GitHub Token to avoid the 60/hr anonymous limit; retry `202` stats responses; redirects and > 4 MiB responses are rejected |
+| Unexpected local behavior after enabling a Worker plugin | Disable and uninstall immediately — Workers are not a security sandbox |
